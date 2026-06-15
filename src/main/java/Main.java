@@ -39,7 +39,33 @@ public class Main {
                 }
             }
             else{
-                System.out.println(command + ": " + "command not found");
+                String[] parts = command.trim().split("\\s+");
+                if (parts.length > 0 && !parts[0].isEmpty()) {
+                    String exeName = parts[0];
+                    String pathEnv = System.getenv("PATH");
+                    boolean executed = false;
+                    if (pathEnv != null) {
+                        String[] dirs = pathEnv.split(File.pathSeparator);
+                        for (String dir : dirs) {
+                            File f = new File(dir, exeName);
+                            if (f.isFile() && f.canExecute()) {
+                                try {
+                                    ProcessBuilder pb = new ProcessBuilder(parts);
+                                    pb.inheritIO();
+                                    Process process = pb.start();
+                                    process.waitFor();
+                                    executed = true;
+                                } catch (Exception e) {
+                                    // Ignore
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    if (!executed) {
+                        System.out.println(command + ": " + "command not found");
+                    }
+                }
             }
         }
     }
