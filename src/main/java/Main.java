@@ -4,6 +4,6 @@ public class Main {
     public static void main(String[] args) throws Exception {
         Scanner sc = new Scanner(System.in);
         String command = sc.nextLine();
-        System.out.print(command +": " "Command not found");
+        System.out.print(command + ": " + "Command not found");
     }
 }
