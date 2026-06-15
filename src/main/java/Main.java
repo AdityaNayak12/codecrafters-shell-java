@@ -24,7 +24,7 @@ public class Main {
     }
 
     private static boolean isBuiltin(String cmd) {
-        return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type");
+        return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd");
     }
 
     private static void runBuiltin(String cmd, String arg) {
@@ -45,6 +45,9 @@ public class Main {
                 break;
             case "type":
                 handleType(arg);
+                break;
+            case "pwd":
+                System.out.println(System.getProperty("user.dir"));
                 break;
         }
     }
