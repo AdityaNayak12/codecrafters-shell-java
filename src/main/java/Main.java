@@ -2,6 +2,7 @@ import java.io.File;
 import java.util.Scanner;
 
 public class Main {
+    private static String currentDirectory = System.getProperty("user.dir");
     public static void main(String[] args) throws Exception {
         Scanner sc = new Scanner(System.in);
         while (true) {
@@ -24,7 +25,7 @@ public class Main {
     }
 
     private static boolean isBuiltin(String cmd) {
-        return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd");
+        return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd");
     }
 
     private static void runBuiltin(String cmd, String arg) {
@@ -47,8 +48,36 @@ public class Main {
                 handleType(arg);
                 break;
             case "pwd":
-                System.out.println(System.getProperty("user.dir"));
+                System.out.println(currentDirectory);
                 break;
+            case "cd":
+                runCd(arg);
+                break;
+        }
+    }
+
+    private static void runCd(String arg) {
+        File targetDir;
+        if (arg.isEmpty() || arg.equals("~")) {
+            String home = System.getenv("HOME");
+            if (home == null) {
+                return;
+            }
+            targetDir = new File(home);
+        } else if (arg.startsWith("/")) {
+            targetDir = new File(arg);
+        } else {
+            targetDir = new File(currentDirectory, arg);
+        }
+
+        if (targetDir.exists() && targetDir.isDirectory()) {
+            try {
+                currentDirectory = targetDir.getCanonicalPath();
+            } catch (Exception e) {
+                // Keep current directory unchanged
+            }
+        } else {
+            System.out.println("cd: " + arg + ": No such file or directory");
         }
     }
 
@@ -71,6 +100,7 @@ public class Main {
             try {
                 String[] parts = command.trim().split("\\s+");
                 ProcessBuilder pb = new ProcessBuilder(parts);
+                pb.directory(new File(currentDirectory));
                 pb.inheritIO();
                 Process process = pb.start();
                 process.waitFor();
