@@ -1,40 +1,82 @@
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Scanner;
 
 public class Main {
     private static String currentDirectory = System.getProperty("user.dir");
+
     public static void main(String[] args) throws Exception {
         Scanner sc = new Scanner(System.in);
         while (true) {
             System.out.print("$ ");
             String command = sc.nextLine();
-            String trimmed = command.trim();
-            if (trimmed.isEmpty()) {
+            if (command.trim().isEmpty()) {
                 continue;
             }
-            int firstSpace = trimmed.indexOf(' ');
-            String cmd = firstSpace == -1 ? trimmed : trimmed.substring(0, firstSpace);
-            String arg = firstSpace == -1 ? "" : trimmed.substring(firstSpace).trim();
+            List<String> parsedArgs = parseCommandLine(command);
+            if (parsedArgs.isEmpty()) {
+                continue;
+            }
+            String cmd = parsedArgs.get(0);
+            List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
 
             if (isBuiltin(cmd)) {
-                runBuiltin(cmd, arg);
+                runBuiltin(cmd, argsList);
             } else {
-                runExternal(cmd, command);
+                runExternal(cmd, parsedArgs, command);
             }
         }
+    }
+
+    private static List<String> parseCommandLine(String commandLine) {
+        List<String> args = new ArrayList<>();
+        StringBuilder currentWord = new StringBuilder();
+        boolean inSingleQuotes = false;
+        boolean wordStarted = false;
+
+        for (int i = 0; i < commandLine.length(); i++) {
+            char c = commandLine.charAt(i);
+            if (inSingleQuotes) {
+                if (c == '\'') {
+                    inSingleQuotes = false;
+                } else {
+                    currentWord.append(c);
+                }
+                wordStarted = true;
+            } else {
+                if (c == '\'') {
+                    inSingleQuotes = true;
+                    wordStarted = true;
+                } else if (Character.isWhitespace(c)) {
+                    if (wordStarted) {
+                        args.add(currentWord.toString());
+                        currentWord.setLength(0);
+                        wordStarted = false;
+                    }
+                } else {
+                    currentWord.append(c);
+                    wordStarted = true;
+                }
+            }
+        }
+        if (wordStarted) {
+            args.add(currentWord.toString());
+        }
+        return args;
     }
 
     private static boolean isBuiltin(String cmd) {
         return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd");
     }
 
-    private static void runBuiltin(String cmd, String arg) {
+    private static void runBuiltin(String cmd, List<String> argsList) {
         switch (cmd) {
             case "exit":
                 int exitCode = 0;
-                if (!arg.isEmpty()) {
+                if (!argsList.isEmpty()) {
                     try {
-                        exitCode = Integer.parseInt(arg);
+                        exitCode = Integer.parseInt(argsList.get(0));
                     } catch (NumberFormatException e) {
                         // Default to 0 if parsing fails
                     }
@@ -42,16 +84,19 @@ public class Main {
                 System.exit(exitCode);
                 break;
             case "echo":
-                System.out.println(arg);
+                System.out.println(String.join(" ", argsList));
                 break;
             case "type":
-                handleType(arg);
+                if (!argsList.isEmpty()) {
+                    handleType(argsList.get(0));
+                }
                 break;
             case "pwd":
                 System.out.println(currentDirectory);
                 break;
             case "cd":
-                runCd(arg);
+                String targetPath = argsList.isEmpty() ? "" : argsList.get(0);
+                runCd(targetPath);
                 break;
         }
     }
@@ -94,12 +139,12 @@ public class Main {
         }
     }
 
-    private static void runExternal(String cmd, String command) {
+    private static void runExternal(String cmd, List<String> parsedArgs, String command) {
         File exe = getExecutable(cmd);
         if (exe != null) {
             try {
-                String[] parts = command.trim().split("\\s+");
-                ProcessBuilder pb = new ProcessBuilder(parts);
+                parsedArgs.set(0, exe.getAbsolutePath());
+                ProcessBuilder pb = new ProcessBuilder(parsedArgs);
                 pb.directory(new File(currentDirectory));
                 pb.inheritIO();
                 Process process = pb.start();
