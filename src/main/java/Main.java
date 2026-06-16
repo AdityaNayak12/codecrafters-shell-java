@@ -143,7 +143,6 @@ public class Main {
         File exe = getExecutable(cmd);
         if (exe != null) {
             try {
-                parsedArgs.set(0, exe.getAbsolutePath());
                 ProcessBuilder pb = new ProcessBuilder(parsedArgs);
                 pb.directory(new File(currentDirectory));
                 pb.inheritIO();
