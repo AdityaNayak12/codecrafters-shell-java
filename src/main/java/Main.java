@@ -33,6 +33,7 @@ public class Main {
         List<String> args = new ArrayList<>();
         StringBuilder currentWord = new StringBuilder();
         boolean inSingleQuotes = false;
+        boolean inDoubleQuotes = false;
         boolean wordStarted = false;
 
         for (int i = 0; i < commandLine.length(); i++) {
@@ -44,9 +45,40 @@ public class Main {
                     currentWord.append(c);
                 }
                 wordStarted = true;
+            } else if (inDoubleQuotes) {
+                if (c == '\"') {
+                    inDoubleQuotes = false;
+                } else if (c == '\\') {
+                    // Peek next character
+                    if (i + 1 < commandLine.length()) {
+                        char next = commandLine.charAt(i + 1);
+                        if (next == '\\' || next == '\"' || next == '$' || next == '`') {
+                            currentWord.append(next);
+                            i++; // skip next
+                        } else {
+                            currentWord.append(c); // append literal '\'
+                        }
+                    } else {
+                        currentWord.append(c); // trailing '\'
+                    }
+                } else {
+                    currentWord.append(c);
+                }
+                wordStarted = true;
             } else {
                 if (c == '\'') {
                     inSingleQuotes = true;
+                    wordStarted = true;
+                } else if (c == '\"') {
+                    inDoubleQuotes = true;
+                    wordStarted = true;
+                } else if (c == '\\') {
+                    if (i + 1 < commandLine.length()) {
+                        currentWord.append(commandLine.charAt(i + 1));
+                        i++; // skip next
+                    } else {
+                        currentWord.append(c);
+                    }
                     wordStarted = true;
                 } else if (Character.isWhitespace(c)) {
                     if (wordStarted) {
