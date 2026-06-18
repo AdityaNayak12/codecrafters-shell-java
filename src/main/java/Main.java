@@ -1,4 +1,6 @@
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Scanner;
@@ -30,20 +32,22 @@ public class Main {
                 }
             }
 
-            if(redirectIndex!=-1 && redirectIndex+1 < parsedArgs.size()){
-                outputFile = parsedArgs.get(redirectIndex+1);
+            if (redirectIndex != -1 && redirectIndex + 1 < parsedArgs.size()) {
+                outputFile = parsedArgs.get(redirectIndex + 1);
                 parsedArgs = new ArrayList<>(parsedArgs.subList(0, redirectIndex));
             }
 
-            if(parsedArgs.size() == 0) continue;
+            if (parsedArgs.isEmpty()) {
+                continue; 
+            }
 
             String cmd = parsedArgs.get(0);
             List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
 
             if (isBuiltin(cmd)) {
-                runBuiltin(cmd, argsList);
+                runBuiltin(cmd, argsList, outputFile);
             } else {
-                runExternal(cmd, parsedArgs, command);
+                runExternal(cmd, parsedArgs, command, outputFile);
             }
         }
     }
@@ -68,17 +72,16 @@ public class Main {
                 if (c == '\"') {
                     inDoubleQuotes = false;
                 } else if (c == '\\') {
-                    // Peek next character
                     if (i + 1 < commandLine.length()) {
                         char next = commandLine.charAt(i + 1);
                         if (next == '\\' || next == '\"' || next == '$' || next == '`') {
                             currentWord.append(next);
-                            i++; // skip next
+                            i++;
                         } else {
-                            currentWord.append(c); // append literal '\'
+                            currentWord.append(c);
                         }
                     } else {
-                        currentWord.append(c); // trailing '\'
+                        currentWord.append(c);
                     }
                 } else {
                     currentWord.append(c);
@@ -94,7 +97,7 @@ public class Main {
                 } else if (c == '\\') {
                     if (i + 1 < commandLine.length()) {
                         currentWord.append(commandLine.charAt(i + 1));
-                        i++; // skip next
+                        i++;
                     } else {
                         currentWord.append(c);
                     }
@@ -121,7 +124,7 @@ public class Main {
         return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd");
     }
 
-    private static void runBuiltin(String cmd, List<String> argsList) {
+    private static void runBuiltin(String cmd, List<String> argsList, String outputFile) {
         PrintStream originalOut = System.out;
         PrintStream outStream = System.out;
         FileOutputStream fos = null;
@@ -175,6 +178,7 @@ public class Main {
                     break;
             }
         } finally {
+            // ALWAYS restore System.out and close streams
             if (outputFile != null) {
                 System.setOut(originalOut);
                 if (outStream != null) outStream.close();
@@ -220,13 +224,29 @@ public class Main {
         }
     }
 
-    private static void runExternal(String cmd, List<String> parsedArgs, String command) {
+    private static void runExternal(String cmd, List<String> parsedArgs, String command, String outputFile) {
         File exe = getExecutable(cmd);
         if (exe != null) {
             try {
                 ProcessBuilder pb = new ProcessBuilder(parsedArgs);
                 pb.directory(new File(currentDirectory));
-                pb.inheritIO();
+
+                if (outputFile != null) {
+                    File file = new File(outputFile);
+                    if (!file.isAbsolute()) {
+                        file = new File(currentDirectory, outputFile);
+                    }
+                    if (file.getParentFile() != null) {
+                        file.getParentFile().mkdirs();
+                    }
+                    
+                    pb.redirectOutput(file);
+                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                } else {
+                    pb.inheritIO();
+                }
+
                 Process process = pb.start();
                 process.waitFor();
             } catch (Exception e) {
