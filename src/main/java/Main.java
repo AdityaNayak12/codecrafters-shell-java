@@ -18,6 +18,25 @@ public class Main {
             if (parsedArgs.isEmpty()) {
                 continue;
             }
+
+            String outputFile = null;
+            int redirectIndex = -1;
+
+            for (int i = 0; i < parsedArgs.size(); i++) {
+                String arg = parsedArgs.get(i);
+                if (arg.equals(">") || arg.equals("1>")) {
+                    redirectIndex = i;
+                    break;
+                }
+            }
+
+            if(redirectIndex!=-1 && redirectIndex+1 < parsedArgs.size()){
+                outputFile = parsedArgs.get(redirectIndex+1);
+                parsedArgs = new ArrayList<>(parsedArgs.subList(0, redirectIndex));
+            }
+
+            if(parsedArgs.size() == 0) continue;
+
             String cmd = parsedArgs.get(0);
             List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
 
@@ -103,33 +122,63 @@ public class Main {
     }
 
     private static void runBuiltin(String cmd, List<String> argsList) {
-        switch (cmd) {
-            case "exit":
-                int exitCode = 0;
-                if (!argsList.isEmpty()) {
-                    try {
-                        exitCode = Integer.parseInt(argsList.get(0));
-                    } catch (NumberFormatException e) {
-                        // Default to 0 if parsing fails
+        PrintStream originalOut = System.out;
+        PrintStream outStream = System.out;
+        FileOutputStream fos = null;
+
+        if (outputFile != null) {
+            try {
+                File file = new File(outputFile);
+                if (!file.isAbsolute()) {
+                    file = new File(currentDirectory, outputFile);
+                }
+
+                if (file.getParentFile() != null) {
+                    file.getParentFile().mkdirs();
+                }
+                fos = new FileOutputStream(file);
+                outStream = new PrintStream(fos);
+                System.setOut(outStream); 
+            } catch (Exception e) {
+                System.err.println("Shell error handling redirection: " + e.getMessage());
+                return;
+            }
+        }
+
+        try {
+            switch (cmd) {
+                case "exit":
+                    int exitCode = 0;
+                    if (!argsList.isEmpty()) {
+                        try {
+                            exitCode = Integer.parseInt(argsList.get(0));
+                        } catch (NumberFormatException e) {
+                            // Default to 0
+                        }
                     }
-                }
-                System.exit(exitCode);
-                break;
-            case "echo":
-                System.out.println(String.join(" ", argsList));
-                break;
-            case "type":
-                if (!argsList.isEmpty()) {
-                    handleType(argsList.get(0));
-                }
-                break;
-            case "pwd":
-                System.out.println(currentDirectory);
-                break;
-            case "cd":
-                String targetPath = argsList.isEmpty() ? "" : argsList.get(0);
-                runCd(targetPath);
-                break;
+                    System.exit(exitCode);
+                    break;
+                case "echo":
+                    System.out.println(String.join(" ", argsList));
+                    break;
+                case "type":
+                    if (!argsList.isEmpty()) {
+                        handleType(argsList.get(0));
+                    }
+                    break;
+                case "pwd":
+                    System.out.println(currentDirectory);
+                    break;
+                case "cd":
+                    String targetPath = argsList.isEmpty() ? "" : argsList.get(0);
+                    runCd(targetPath);
+                    break;
+            }
+        } finally {
+            if (outputFile != null) {
+                System.setOut(originalOut);
+                if (outStream != null) outStream.close();
+            }
         }
     }
 
