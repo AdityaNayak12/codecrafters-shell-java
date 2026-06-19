@@ -25,6 +25,12 @@ public class Main {
             String redirectOp = null; 
             int redirectIndex = -1;
 
+            boolean isBackground = false;
+            if (!parsedArgs.isEmpty() && parsedArgs.get(parsedArgs.size() - 1).equals("&")) {
+                isBackground = true;
+                parsedArgs.remove(parsedArgs.size() - 1); 
+            }
+
             for (int i = 0; i < parsedArgs.size(); i++) {
                 String arg = parsedArgs.get(i);
                 if (arg.equals(">") || arg.equals("1>") || arg.equals(">>") || arg.equals("2>") || arg.equals("1>>") || arg.equals("2>>")) {
@@ -36,7 +42,6 @@ public class Main {
 
             if (redirectIndex != -1 && redirectIndex + 1 < parsedArgs.size()) {
                 outputFile = parsedArgs.get(redirectIndex + 1);
-                // Clean the arguments array so the running command ignores the redirection details
                 parsedArgs = new ArrayList<>(parsedArgs.subList(0, redirectIndex));
             }
 
@@ -48,7 +53,7 @@ public class Main {
             List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
 
             if (isBuiltin(cmd)) {
-                runBuiltin(cmd, argsList, outputFile, redirectOp);
+                runBuiltin(cmd, argsList, outputFile, redirectOp, isBackground);
             } else {
                 runExternal(cmd, parsedArgs, command, outputFile, redirectOp);
             }
@@ -124,10 +129,10 @@ public class Main {
     }
 
     private static boolean isBuiltin(String cmd) {
-        return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd");
+        return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd") || cmd.equals("jobs");
     }
 
-    private static void runBuiltin(String cmd, List<String> argsList, String outputFile, String redirectOp) {
+    private static void runBuiltin(String cmd, List<String> argsList, String outputFile, String redirectOp, boolean isBackground) {
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
         FileOutputStream fos = null;
@@ -184,6 +189,9 @@ public class Main {
                 case "cd":
                     String targetPath = argsList.isEmpty() ? "" : argsList.get(0);
                     runCd(targetPath);
+                    break;
+                case "jobs":
+                    // Register with an empty implementation for now.
                     break;
             }
         } finally {
