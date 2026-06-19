@@ -20,20 +20,23 @@ public class Main {
             if (parsedArgs.isEmpty()) {
                 continue;
             }
-
+            
             String outputFile = null;
+            String redirectOp = null; 
             int redirectIndex = -1;
 
             for (int i = 0; i < parsedArgs.size(); i++) {
                 String arg = parsedArgs.get(i);
-                if (arg.equals(">") || arg.equals("1>")) {
+                if (arg.equals(">") || arg.equals("1>") || arg.equals(">>") || arg.equals("2>")) {
                     redirectIndex = i;
+                    redirectOp = arg;
                     break;
                 }
             }
 
             if (redirectIndex != -1 && redirectIndex + 1 < parsedArgs.size()) {
                 outputFile = parsedArgs.get(redirectIndex + 1);
+                // Clean the arguments array so the running command ignores the redirection details
                 parsedArgs = new ArrayList<>(parsedArgs.subList(0, redirectIndex));
             }
 
@@ -45,9 +48,9 @@ public class Main {
             List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
 
             if (isBuiltin(cmd)) {
-                runBuiltin(cmd, argsList, outputFile);
+                runBuiltin(cmd, argsList, outputFile, redirectOp);
             } else {
-                runExternal(cmd, parsedArgs, command, outputFile);
+                runExternal(cmd, parsedArgs, command, outputFile, redirectOp);
             }
         }
     }
@@ -124,10 +127,11 @@ public class Main {
         return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd");
     }
 
-    private static void runBuiltin(String cmd, List<String> argsList, String outputFile) {
+    private static void runBuiltin(String cmd, List<String> argsList, String outputFile, String redirectOp) {
         PrintStream originalOut = System.out;
-        PrintStream outStream = System.out;
+        PrintStream originalErr = System.err;
         FileOutputStream fos = null;
+        PrintStream fileStream = null;
 
         if (outputFile != null) {
             try {
@@ -135,15 +139,22 @@ public class Main {
                 if (!file.isAbsolute()) {
                     file = new File(currentDirectory, outputFile);
                 }
-
                 if (file.getParentFile() != null) {
                     file.getParentFile().mkdirs();
                 }
-                fos = new FileOutputStream(file);
-                outStream = new PrintStream(fos);
-                System.setOut(outStream); 
+
+                // If '>>' is used, open the file stream in append mode
+                boolean append = redirectOp.equals(">>");
+                fos = new FileOutputStream(file, append);
+                fileStream = new PrintStream(fos);
+
+                if (redirectOp.equals("2>")) {
+                    System.setErr(fileStream);
+                } else {
+                    System.setOut(fileStream);
+                }
             } catch (Exception e) {
-                System.err.println("Shell error handling redirection: " + e.getMessage());
+                System.err.println("Shell redirection error: " + e.getMessage());
                 return;
             }
         }
@@ -156,7 +167,7 @@ public class Main {
                         try {
                             exitCode = Integer.parseInt(argsList.get(0));
                         } catch (NumberFormatException e) {
-                            // Default to 0
+                            // Keep default 0
                         }
                     }
                     System.exit(exitCode);
@@ -178,10 +189,13 @@ public class Main {
                     break;
             }
         } finally {
-            // ALWAYS restore System.out and close streams
+            // Restore streams and safely close the file hook
             if (outputFile != null) {
                 System.setOut(originalOut);
-                if (outStream != null) outStream.close();
+                System.setErr(originalErr);
+                if (fileStream != null) {
+                    fileStream.close();
+                }
             }
         }
     }
@@ -204,7 +218,7 @@ public class Main {
             try {
                 currentDirectory = targetDir.getCanonicalPath();
             } catch (Exception e) {
-                // Keep current directory unchanged
+                // Keep directory unchanged on failure
             }
         } else {
             System.out.println("cd: " + arg + ": No such file or directory");
@@ -224,7 +238,7 @@ public class Main {
         }
     }
 
-    private static void runExternal(String cmd, List<String> parsedArgs, String command, String outputFile) {
+    private static void runExternal(String cmd, List<String> parsedArgs, String command, String outputFile, String redirectOp) {
         File exe = getExecutable(cmd);
         if (exe != null) {
             try {
@@ -239,9 +253,19 @@ public class Main {
                     if (file.getParentFile() != null) {
                         file.getParentFile().mkdirs();
                     }
-                    
-                    pb.redirectOutput(file);
-                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+
+                    // Use external ProcessBuilder redirect objects configured for append vs overwrite
+                    ProcessBuilder.Redirect fileRedirect = redirectOp.equals(">>") 
+                        ? ProcessBuilder.Redirect.appendTo(file) 
+                        : ProcessBuilder.Redirect.to(file);
+
+                    if (redirectOp.equals("2>")) {
+                        pb.redirectError(fileRedirect);
+                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    } else {
+                        pb.redirectOutput(fileRedirect);
+                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    }
                     pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                 } else {
                     pb.inheritIO();
@@ -250,7 +274,7 @@ public class Main {
                 Process process = pb.start();
                 process.waitFor();
             } catch (Exception e) {
-                // Ignore execution failures
+                // Ignore process execution exceptions
             }
         } else {
             System.out.println(command + ": command not found");
