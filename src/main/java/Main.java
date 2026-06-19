@@ -27,7 +27,7 @@ public class Main {
 
             for (int i = 0; i < parsedArgs.size(); i++) {
                 String arg = parsedArgs.get(i);
-                if (arg.equals(">") || arg.equals("1>") || arg.equals(">>") || arg.equals("2>") || arg.equals("1>>")) {
+                if (arg.equals(">") || arg.equals("1>") || arg.equals(">>") || arg.equals("2>") || arg.equals("1>>") || arg.equals("2>>")) {
                     redirectIndex = i;
                     redirectOp = arg;
                     break;
@@ -148,7 +148,7 @@ public class Main {
                 fos = new FileOutputStream(file, append);
                 fileStream = new PrintStream(fos);
 
-                if (redirectOp.equals("2>")) {
+                if (redirectOp.equals("2>") || redirectOp.equals("2>>")) {
                     System.setErr(fileStream);
                 } else {
                     System.setOut(fileStream);
