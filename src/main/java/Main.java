@@ -143,12 +143,10 @@ public class Main {
                     file.getParentFile().mkdirs();
                 }
 
-                // If '>>' is used, open the file stream in append mode
-                boolean append = redirectOp.equals(">>") || redirectOp.equals("1>>");
+                boolean append = redirectOp.endsWith(">>");
                 fos = new FileOutputStream(file, append);
                 fileStream = new PrintStream(fos);
-
-                if (redirectOp.equals("2>") || redirectOp.equals("2>>")) {
+                if (redirectOp.startsWith("2")) {
                     System.setErr(fileStream);
                 } else {
                     System.setOut(fileStream);
@@ -254,12 +252,11 @@ public class Main {
                         file.getParentFile().mkdirs();
                     }
 
-                    // Use external ProcessBuilder redirect objects configured for append vs overwrite
-                    ProcessBuilder.Redirect fileRedirect = redirectOp.equals(">>") 
+                    ProcessBuilder.Redirect fileRedirect = redirectOp.endsWith(">>") 
                         ? ProcessBuilder.Redirect.appendTo(file) 
                         : ProcessBuilder.Redirect.to(file);
 
-                    if (redirectOp.equals("2>")) {
+                    if (redirectOp.startsWith("2")) {
                         pb.redirectError(fileRedirect);
                         pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     } else {
