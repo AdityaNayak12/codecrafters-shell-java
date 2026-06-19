@@ -20,14 +20,14 @@ public class Main {
             if (parsedArgs.isEmpty()) {
                 continue;
             }
-            
+
             String outputFile = null;
             String redirectOp = null; 
             int redirectIndex = -1;
 
             for (int i = 0; i < parsedArgs.size(); i++) {
                 String arg = parsedArgs.get(i);
-                if (arg.equals(">") || arg.equals("1>") || arg.equals(">>") || arg.equals("2>")) {
+                if (arg.equals(">") || arg.equals("1>") || arg.equals(">>") || arg.equals("2>") || arg.equals("1>>")) {
                     redirectIndex = i;
                     redirectOp = arg;
                     break;
@@ -144,7 +144,7 @@ public class Main {
                 }
 
                 // If '>>' is used, open the file stream in append mode
-                boolean append = redirectOp.equals(">>");
+                boolean append = redirectOp.equals(">>") || redirectOp.equals("1>>");
                 fos = new FileOutputStream(file, append);
                 fileStream = new PrintStream(fos);
 
