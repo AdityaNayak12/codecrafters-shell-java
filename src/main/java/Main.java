@@ -69,13 +69,41 @@ public class Main {
                 continue; 
             }
 
-            String cmd = parsedArgs.get(0);
-            List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
+            boolean hasPipeline = false;
+            for (String arg : parsedArgs) {
+                if (arg.equals("\u0000|")) {
+                    hasPipeline = true;
+                    break;
+                }
+            }
 
-            if (isBuiltin(cmd)) {
-                runBuiltin(cmd, argsList, outputFile, redirectOp);
+            if (hasPipeline) {
+                List<List<String>> pipelineCommands = new ArrayList<>();
+                List<String> currentCmd = new ArrayList<>();
+                for (String arg : parsedArgs) {
+                    if (arg.equals("\u0000|")) {
+                        if (!currentCmd.isEmpty()) {
+                            pipelineCommands.add(currentCmd);
+                            currentCmd = new ArrayList<>();
+                        }
+                    } else {
+                        currentCmd.add(arg);
+                    }
+                }
+                if (!currentCmd.isEmpty()) {
+                    pipelineCommands.add(currentCmd);
+                }
+                
+                runPipeline(pipelineCommands, command, outputFile, redirectOp, isBackground);
             } else {
-                runExternal(cmd, parsedArgs, command, outputFile, redirectOp, isBackground);
+                String cmd = parsedArgs.get(0);
+                List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
+
+                if (isBuiltin(cmd)) {
+                    runBuiltin(cmd, argsList, outputFile, redirectOp);
+                } else {
+                    runExternal(cmd, parsedArgs, command, outputFile, redirectOp, isBackground);
+                }
             }
         }
     }
@@ -130,6 +158,13 @@ public class Main {
                         currentWord.append(c);
                     }
                     wordStarted = true;
+                } else if (c == '|') {
+                    if (wordStarted) {
+                        args.add(currentWord.toString());
+                        currentWord.setLength(0);
+                    }
+                    args.add("\u0000|");
+                    wordStarted = false;
                 } else if (Character.isWhitespace(c)) {
                     if (wordStarted) {
                         args.add(currentWord.toString());
@@ -182,6 +217,102 @@ public class Main {
             }
         }
         backgroundJobs.removeAll(completedJobs);
+    }
+
+    private static void runPipeline(List<List<String>> commands, String command, String outputFile, String redirectOp, boolean isBackground) {
+        List<ProcessBuilder> builders = new ArrayList<>();
+        
+        for (int i = 0; i < commands.size(); i++) {
+            List<String> cmdArgs = commands.get(i);
+            if (cmdArgs.isEmpty()) {
+                continue;
+            }
+            String cmd = cmdArgs.get(0);
+            File exe = getExecutable(cmd);
+            if (exe == null) {
+                System.out.println(cmd + ": command not found");
+                return;
+            }
+            
+            ProcessBuilder pb = new ProcessBuilder(cmdArgs);
+            pb.directory(new File(currentDirectory));
+            
+            if (i == 0) {
+                if (isBackground) {
+                    pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+                } else {
+                    pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                }
+            }
+            
+            if (i == commands.size() - 1) {
+                if (outputFile != null) {
+                    File file = new File(outputFile);
+                    if (!file.isAbsolute()) {
+                        file = new File(currentDirectory, outputFile);
+                    }
+                    if (file.getParentFile() != null) {
+                        file.getParentFile().mkdirs();
+                    }
+                    
+                    ProcessBuilder.Redirect fileRedirect = redirectOp.endsWith(">>") 
+                        ? ProcessBuilder.Redirect.appendTo(file) 
+                        : ProcessBuilder.Redirect.to(file);
+                        
+                    if (redirectOp.startsWith("2")) {
+                        pb.redirectError(fileRedirect);
+                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    } else {
+                        pb.redirectOutput(fileRedirect);
+                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    }
+                } else {
+                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                }
+            } else {
+                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+            }
+            
+            builders.add(pb);
+        }
+        
+        try {
+            List<Process> processes = ProcessBuilder.startPipeline(builders);
+            
+            if (isBackground) {
+                Process lastProcess = processes.get(processes.size() - 1);
+                
+                int jobId = 1;
+                while (true) {
+                    boolean used = false;
+                    for (Job j : backgroundJobs) {
+                        if (j.id == jobId) {
+                            used = true;
+                            break;
+                        }
+                    }
+                    if (!used) {
+                        break;
+                    }
+                    jobId++;
+                }
+                
+                String formattedCmd = command.trim();
+                if (!formattedCmd.endsWith("&")) {
+                    formattedCmd += " &";
+                }
+                
+                backgroundJobs.add(new Job(jobId, lastProcess, formattedCmd));
+                System.out.println("[" + jobId + "] " + lastProcess.pid());
+            } else {
+                for (Process p : processes) {
+                    p.waitFor();
+                }
+            }
+        } catch (Exception e) {
+            // Ignore pipeline exceptions
+        }
     }
 
     private static void runBuiltin(String cmd, List<String> argsList, String outputFile, String redirectOp) {
