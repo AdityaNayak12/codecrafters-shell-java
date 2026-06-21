@@ -2,7 +2,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Scanner;
 
@@ -211,24 +210,45 @@ public class Main {
                     runCd(targetPath);
                     break;
                 case "jobs":
-                    // --- MULTIPLE BACKGROUND JOBS WITH POSITIONAL MARKERS ---
+                    // --- MULTIPLE BACKGROUND JOBS WITH LIFECYCLE REAPING ---
                     int totalJobs = backgroundJobs.size();
+                    List<Job> completedJobs = new ArrayList<>();
+                    
                     for (int i = 0; i < totalJobs; i++) {
                         Job job = backgroundJobs.get(i);
                         
-                        // Select the appropriate operational marker based on positional indexing
+                        // Select the appropriate marker (+ or -)
                         char marker = ' ';
                         if (i == totalJobs - 1) {
-                            marker = '+'; // Most recently launched
+                            marker = '+';
                         } else if (i == totalJobs - 2) {
-                            marker = '-'; // Second most recently launched
+                            marker = '-';
                         }
 
-                        String paddedStatus = String.format("%-24s", "Running");
-                        
-                        // Enforces exact layout requirements: "[id]marker  Status                 Command"
-                        System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
+                        // Verify process lifecycle via standard OS probing status
+                        if (job.process.isAlive()) {
+                            String paddedStatus = String.format("%-24s", "Running");
+                            System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
+                        } else {
+                            String paddedStatus = String.format("%-24s", "Done");
+                            
+                            // Dynamic string normalization: strip trailing '&' from completed jobs
+                            String cleanCmd = job.command;
+                            if (cleanCmd.endsWith(" &")) {
+                                cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 2);
+                            } else if (cleanCmd.endsWith("&")) {
+                                cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 1);
+                            }
+                            
+                            System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + cleanCmd.trim());
+                            
+                            // Flag for extraction from table after iteration
+                            completedJobs.add(job);
+                        }
                     }
+                    
+                    // Reap zombies to completely flush memory tables
+                    backgroundJobs.removeAll(completedJobs);
                     break;
             }
         } finally {
@@ -314,14 +334,14 @@ public class Main {
                         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                     }
                 } else {
-                    // Connect process standard output/error to terminal streams
+                    // Fully inherit I/O stream routing when no redirection file targets exist
                     pb.inheritIO();
                 }
 
                 Process process = pb.start();
                 
                 if (isBackground) {
-                    // Preserve trailing '&' on string tracking capture to match verification criteria
+                    // Normalize standard trace commands string layout
                     String formattedCmd = command.trim();
                     if (!formattedCmd.endsWith("&")) {
                         formattedCmd += " &";
