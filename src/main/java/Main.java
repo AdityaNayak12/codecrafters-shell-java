@@ -9,7 +9,6 @@ import java.util.Scanner;
 public class Main {
     private static String currentDirectory = System.getProperty("user.dir");
     
-    // Background Job Management State
     static class Job {
         int id;
         Process process;
@@ -42,7 +41,6 @@ public class Main {
             if (!parsedArgs.isEmpty() && parsedArgs.get(parsedArgs.size() - 1).equals("&")) {
                 isBackground = true;
                 parsedArgs.remove(parsedArgs.size() - 1); 
-            }
 
             String outputFile = null;
             String redirectOp = null; 
@@ -213,9 +211,12 @@ public class Main {
                     while (iterator.hasNext()) {
                         Job job = iterator.next();
                         if (job.process.isAlive()) {
-                            System.out.println("[" + job.id + "]  Running                 " + job.command);
+                            // Strict padding format rule: "Running" padded left to fill exactly 24 characters total
+                            String paddedStatus = String.format("%-24s", "Running");
+                            System.out.println("[" + job.id + "]+  " + paddedStatus + job.command);
                         } else {
-                            System.out.println("[" + job.id + "]  Done                    " + job.command);
+                            String paddedStatus = String.format("%-24s", "Done");
+                            System.out.println("[" + job.id + "]+  " + paddedStatus + job.command);
                             iterator.remove();
                         }
                     }
@@ -304,22 +305,21 @@ public class Main {
                         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                     }
                 } else {
-                    if (isBackground) {
-                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
-                        pb.redirectInput(ProcessBuilder.Redirect.PIPE);
-                    } else {
-                        pb.inheritIO();
-                    }
+                    // Stage Requirement: When no output file routing is specified, background jobs
+                    // must completely inherit terminal stdio streams to stream live output seamlessly.
+                    pb.inheritIO();
                 }
 
                 Process process = pb.start();
                 
                 if (isBackground) {
-                    // Track job inside our active collection state
-                    backgroundJobs.add(new Job(nextJobId, process, command));
-                    
-                    // Output formatting as required by the tester: [JOB_NUMBER] PID
+                    // Match the display output expectation by keeping the trailing & on the saved string
+                    String formattedCmd = command.trim();
+                    if (!formattedCmd.endsWith("&")) {
+                        formattedCmd += " &";
+                    }
+
+                    backgroundJobs.add(new Job(nextJobId, process, formattedCmd));
                     System.out.println("[" + nextJobId + "] " + process.pid());
                     nextJobId++;
                 } else {
