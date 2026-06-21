@@ -245,23 +245,33 @@ public class Main {
                     runCd(targetPath);
                     break;
                 case "jobs":
-                    // 1. Check for newly dead background processes and print them
-                    reapBackgroundJobs();
-                    
-                    // 2. Loop through what remains and display the active running markers
-                    int remainingCount = backgroundJobs.size();
-                    for (int i = 0; i < remainingCount; i++) {
+                    int totalJobs = backgroundJobs.size();
+                    List<Job> completedJobs = new ArrayList<>();
+                    for (int i = 0; i < totalJobs; i++) {
                         Job job = backgroundJobs.get(i);
                         char marker = ' ';
-                        if (i == remainingCount - 1) {
+                        if (i == totalJobs - 1) {
                             marker = '+';
-                        } else if (i == remainingCount - 2) {
+                        } else if (i == totalJobs - 2) {
                             marker = '-';
                         }
                         
-                        String paddedStatus = String.format("%-24s", "Running");
-                        System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
+                        if (job.process.isAlive()) {
+                            String paddedStatus = String.format("%-24s", "Running");
+                            System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
+                        } else {
+                            String paddedStatus = String.format("%-24s", "Done");
+                            String cleanCmd = job.command;
+                            if (cleanCmd.endsWith(" &")) {
+                                cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 2);
+                            } else if (cleanCmd.endsWith("&")) {
+                                cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 1);
+                            }
+                            System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + cleanCmd.trim());
+                            completedJobs.add(job);
+                        }
                     }
+                    backgroundJobs.removeAll(completedJobs);
                     break;
             }
         } finally {
