@@ -20,7 +20,46 @@ public class Main {
             this.command = command;
         }
     }
-    
+
+    static class StreamCopier implements Runnable {
+        private final java.io.InputStream in;
+        private final java.io.OutputStream out;
+        private final boolean closeOut;
+
+        public StreamCopier(java.io.InputStream in, java.io.OutputStream out, boolean closeOut) {
+            this.in = in;
+            this.out = out;
+            this.closeOut = closeOut;
+        }
+
+        @Override
+        public void run() {
+            try {
+                byte[] buffer = new byte[4096];
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, n);
+                    out.flush();
+                }
+            } catch (Exception e) {
+                // Ignore stream copy errors
+            } finally {
+                try {
+                    in.close();
+                } catch (Exception e) {
+                    // Ignore
+                }
+                if (closeOut) {
+                    try {
+                        out.close();
+                    } catch (Exception e) {
+                        // Ignore
+                    }
+                }
+            }
+        }
+    }
+
     private static final List<Job> backgroundJobs = new ArrayList<>();
 
     public static void main(String[] args) throws Exception {
@@ -100,7 +139,43 @@ public class Main {
                 List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
 
                 if (isBuiltin(cmd)) {
-                    runBuiltin(cmd, argsList, outputFile, redirectOp);
+                    PrintStream out = System.out;
+                    PrintStream err = System.err;
+                    FileOutputStream fos = null;
+                    PrintStream fileStream = null;
+
+                    if (outputFile != null) {
+                        try {
+                            File file = new File(outputFile);
+                            if (!file.isAbsolute()) {
+                                file = new File(currentDirectory, outputFile);
+                            }
+                            if (file.getParentFile() != null) {
+                                file.getParentFile().mkdirs();
+                            }
+
+                            boolean append = redirectOp.endsWith(">>");
+                            fos = new FileOutputStream(file, append);
+                            fileStream = new PrintStream(fos);
+
+                            if (redirectOp.startsWith("2")) {
+                                err = fileStream;
+                            } else {
+                                out = fileStream;
+                            }
+                        } catch (Exception e) {
+                            System.err.println("Shell redirection error: " + e.getMessage());
+                            continue;
+                        }
+                    }
+
+                    try {
+                        runBuiltin(cmd, argsList, out, err);
+                    } finally {
+                        if (fileStream != null) {
+                            fileStream.close();
+                        }
+                    }
                 } else {
                     runExternal(cmd, parsedArgs, command, outputFile, redirectOp, isBackground);
                 }
@@ -220,67 +295,190 @@ public class Main {
     }
 
     private static void runPipeline(List<List<String>> commands, String command, String outputFile, String redirectOp, boolean isBackground) {
-        List<ProcessBuilder> builders = new ArrayList<>();
+        int n = commands.size();
+        java.io.PipedOutputStream[] poss = new java.io.PipedOutputStream[n - 1];
+        java.io.PipedInputStream[] piss = new java.io.PipedInputStream[n - 1];
         
-        for (int i = 0; i < commands.size(); i++) {
+        try {
+            for (int i = 0; i < n - 1; i++) {
+                poss[i] = new java.io.PipedOutputStream();
+                piss[i] = new java.io.PipedInputStream(poss[i], 65536);
+            }
+        } catch (Exception e) {
+            System.err.println("Shell: failed to create pipes: " + e.getMessage());
+            return;
+        }
+        
+        List<Thread> threads = new ArrayList<>();
+        List<Process> processes = new ArrayList<>();
+        
+        for (int i = 0; i < n; i++) {
             List<String> cmdArgs = commands.get(i);
             if (cmdArgs.isEmpty()) {
                 continue;
             }
             String cmd = cmdArgs.get(0);
-            File exe = getExecutable(cmd);
-            if (exe == null) {
-                System.out.println(cmd + ": command not found");
-                return;
-            }
+            List<String> argsList = cmdArgs.subList(1, cmdArgs.size());
             
-            ProcessBuilder pb = new ProcessBuilder(cmdArgs);
-            pb.directory(new File(currentDirectory));
+            // Determine input source and output destination
+            java.io.InputStream inSource = (i == 0) ? null : piss[i - 1];
             
-            if (i == 0) {
-                if (isBackground) {
-                    pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+            java.io.OutputStream outDestination;
+            boolean closeOut = false;
+            
+            if (i < n - 1) {
+                outDestination = poss[i];
+                closeOut = true;
+            } else {
+                if (outputFile != null) {
+                    try {
+                        File file = new File(outputFile);
+                        if (!file.isAbsolute()) {
+                            file = new File(currentDirectory, outputFile);
+                        }
+                        if (file.getParentFile() != null) {
+                            file.getParentFile().mkdirs();
+                        }
+                        boolean append = redirectOp.endsWith(">>");
+                        outDestination = new FileOutputStream(file, append);
+                        closeOut = true;
+                    } catch (Exception e) {
+                        System.err.println("Shell redirection error: " + e.getMessage());
+                        return;
+                    }
                 } else {
-                    pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                    outDestination = System.out;
+                    closeOut = false;
                 }
             }
             
-            if (i == commands.size() - 1) {
-                if (outputFile != null) {
-                    File file = new File(outputFile);
-                    if (!file.isAbsolute()) {
-                        file = new File(currentDirectory, outputFile);
+            if (isBuiltin(cmd)) {
+                final java.io.OutputStream outDest = outDestination;
+                final boolean shouldCloseOut = closeOut;
+                final int index = i;
+                Thread t = new Thread(() -> {
+                    try {
+                        PrintStream outStream = new PrintStream(outDest);
+                        PrintStream errStream = System.err;
+                        if (index == n - 1 && outputFile != null && redirectOp.startsWith("2")) {
+                            errStream = outStream;
+                        }
+                        runBuiltin(cmd, argsList, outStream, errStream);
+                        outStream.flush();
+                    } finally {
+                        if (shouldCloseOut) {
+                            try {
+                                outDest.close();
+                            } catch (Exception e) {
+                                // Ignore
+                            }
+                        }
                     }
-                    if (file.getParentFile() != null) {
-                        file.getParentFile().mkdirs();
+                });
+                threads.add(t);
+                t.start();
+            } else {
+                // External command
+                File exe = getExecutable(cmd);
+                if (exe == null) {
+                    System.out.println(cmd + ": command not found");
+                    // Close streams to unblock other commands in pipeline
+                    if (inSource != null) {
+                        try { inSource.close(); } catch (Exception e) {}
+                    }
+                    if (closeOut) {
+                        try { outDestination.close(); } catch (Exception e) {}
+                    }
+                    return;
+                }
+                
+                try {
+                    ProcessBuilder pb = new ProcessBuilder(cmdArgs);
+                    pb.directory(new File(currentDirectory));
+                    
+                    // Input redirection logic
+                    if (i == 0) {
+                        if (isBackground) {
+                            pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+                        } else {
+                            pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                        }
+                    } else {
+                        pb.redirectInput(ProcessBuilder.Redirect.PIPE);
                     }
                     
-                    ProcessBuilder.Redirect fileRedirect = redirectOp.endsWith(">>") 
-                        ? ProcessBuilder.Redirect.appendTo(file) 
-                        : ProcessBuilder.Redirect.to(file);
-                        
-                    if (redirectOp.startsWith("2")) {
-                        pb.redirectError(fileRedirect);
-                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                    // Output/Error redirection logic
+                    if (i == n - 1) {
+                        if (outputFile != null) {
+                            File file = new File(outputFile);
+                            if (!file.isAbsolute()) {
+                                file = new File(currentDirectory, outputFile);
+                            }
+                            if (file.getParentFile() != null) {
+                                file.getParentFile().mkdirs();
+                            }
+                            ProcessBuilder.Redirect fileRedirect = redirectOp.endsWith(">>") 
+                                ? ProcessBuilder.Redirect.appendTo(file) 
+                                : ProcessBuilder.Redirect.to(file);
+                                
+                            if (redirectOp.startsWith("2")) {
+                                pb.redirectError(fileRedirect);
+                                pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                            } else {
+                                pb.redirectOutput(fileRedirect);
+                                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                            }
+                        } else {
+                            pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                            pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        }
                     } else {
-                        pb.redirectOutput(fileRedirect);
+                        pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
                         pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                     }
-                } else {
-                    pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
-                    pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    
+                    Process p = pb.start();
+                    processes.add(p);
+                    
+                    // If reading input from a pipe, start a copier thread
+                    if (i > 0 && inSource != null) {
+                        Thread inThread = new Thread(new StreamCopier(inSource, p.getOutputStream(), true));
+                        threads.add(inThread);
+                        inThread.start();
+                    }
+                    
+                    // If writing output to a pipe, start a copier thread
+                    if (i < n - 1) {
+                        Thread outThread = new Thread(new StreamCopier(p.getInputStream(), outDestination, closeOut));
+                        threads.add(outThread);
+                        outThread.start();
+                    }
+                } catch (Exception e) {
+                    System.err.println("Shell: failed to start process: " + e.getMessage());
                 }
-            } else {
-                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
             }
-            
-            builders.add(pb);
         }
         
-        try {
-            List<Process> processes = ProcessBuilder.startPipeline(builders);
-            
-            if (isBackground) {
+        if (!isBackground) {
+            // Foreground pipeline: wait for all external processes to finish
+            for (Process p : processes) {
+                try {
+                    p.waitFor();
+                } catch (Exception e) {
+                    // Ignore
+                }
+            }
+            // Wait for all copier and builtin threads to finish
+            for (Thread t : threads) {
+                try {
+                    t.join();
+                } catch (Exception e) {
+                    // Ignore
+                }
+            }
+        } else {
+            // Background pipeline: track the last process or keep it in background
+            if (!processes.isEmpty()) {
                 Process lastProcess = processes.get(processes.size() - 1);
                 
                 int jobId = 1;
@@ -305,47 +503,11 @@ public class Main {
                 
                 backgroundJobs.add(new Job(jobId, lastProcess, formattedCmd));
                 System.out.println("[" + jobId + "] " + lastProcess.pid());
-            } else {
-                for (Process p : processes) {
-                    p.waitFor();
-                }
             }
-        } catch (Exception e) {
-            // Ignore pipeline exceptions
         }
     }
 
-    private static void runBuiltin(String cmd, List<String> argsList, String outputFile, String redirectOp) {
-        PrintStream originalOut = System.out;
-        PrintStream originalErr = System.err;
-        FileOutputStream fos = null;
-        PrintStream fileStream = null;
-
-        if (outputFile != null) {
-            try {
-                File file = new File(outputFile);
-                if (!file.isAbsolute()) {
-                    file = new File(currentDirectory, outputFile);
-                }
-                if (file.getParentFile() != null) {
-                    file.getParentFile().mkdirs();
-                }
-
-                boolean append = redirectOp.endsWith(">>");
-                fos = new FileOutputStream(file, append);
-                fileStream = new PrintStream(fos);
-
-                if (redirectOp.startsWith("2")) {
-                    System.setErr(fileStream);
-                } else {
-                    System.setOut(fileStream);
-                }
-            } catch (Exception e) {
-                System.err.println("Shell redirection error: " + e.getMessage());
-                return;
-            }
-        }
-
+    private static void runBuiltin(String cmd, List<String> argsList, PrintStream out, PrintStream err) {
         try {
             switch (cmd) {
                 case "exit":
@@ -360,19 +522,19 @@ public class Main {
                     System.exit(exitCode);
                     break;
                 case "echo":
-                    System.out.println(String.join(" ", argsList));
+                    out.println(String.join(" ", argsList));
                     break;
                 case "type":
                     if (!argsList.isEmpty()) {
-                        handleType(argsList.get(0));
+                        handleType(argsList.get(0), out, err);
                     }
                     break;
                 case "pwd":
-                    System.out.println(currentDirectory);
+                    out.println(currentDirectory);
                     break;
                 case "cd":
                     String targetPath = argsList.isEmpty() ? "" : argsList.get(0);
-                    runCd(targetPath);
+                    runCd(targetPath, out, err);
                     break;
                 case "jobs":
                     int totalJobs = backgroundJobs.size();
@@ -388,7 +550,7 @@ public class Main {
                         
                         if (job.process.isAlive()) {
                             String paddedStatus = String.format("%-24s", "Running");
-                            System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
+                            out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
                         } else {
                             String paddedStatus = String.format("%-24s", "Done");
                             String cleanCmd = job.command;
@@ -397,25 +559,19 @@ public class Main {
                             } else if (cleanCmd.endsWith("&")) {
                                 cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 1);
                             }
-                            System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + cleanCmd.trim());
+                            out.println("[" + job.id + "]" + marker + "  " + paddedStatus + cleanCmd.trim());
                             completedJobs.add(job);
                         }
                     }
                     backgroundJobs.removeAll(completedJobs);
                     break;
             }
-        } finally {
-            if (outputFile != null) {
-                System.setOut(originalOut);
-                System.setErr(originalErr);
-                if (fileStream != null) {
-                    fileStream.close();
-                }
-            }
+        } catch (Exception e) {
+            // Ignore builtin exceptions
         }
     }
 
-    private static void runCd(String arg) {
+    private static void runCd(String arg, PrintStream out, PrintStream err) {
         File targetDir;
         if (arg.isEmpty() || arg.equals("~")) {
             String home = System.getenv("HOME");
@@ -436,19 +592,19 @@ public class Main {
                 // Keep directory unchanged
             }
         } else {
-            System.out.println("cd: " + arg + ": No such file or directory");
+            out.println("cd: " + arg + ": No such file or directory");
         }
     }
 
-    private static void handleType(String arg) {
+    private static void handleType(String arg, PrintStream out, PrintStream err) {
         if (isBuiltin(arg)) {
-            System.out.println(arg + " is a shell builtin");
+            out.println(arg + " is a shell builtin");
         } else {
             File exe = getExecutable(arg);
             if (exe != null) {
-                System.out.println(arg + " is " + exe.getAbsolutePath());
+                out.println(arg + " is " + exe.getAbsolutePath());
             } else {
-                System.out.println(arg + ": not found");
+                out.println(arg + ": not found");
             }
         }
     }
