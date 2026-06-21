@@ -210,22 +210,22 @@ public class Main {
                     runCd(targetPath);
                     break;
                 case "jobs":
-                    // --- MULTIPLE BACKGROUND JOBS WITH LIFECYCLE REAPING ---
+                    // --- MULTIPLE BACKGROUND JOBS WITH POSITION RE-EVALUATION AND PURGING ---
                     int totalJobs = backgroundJobs.size();
                     List<Job> completedJobs = new ArrayList<>();
                     
                     for (int i = 0; i < totalJobs; i++) {
                         Job job = backgroundJobs.get(i);
                         
-                        // Select the appropriate marker (+ or -)
+                        // Step 1: Compute alignment markers dynamically over the current snapshot
                         char marker = ' ';
                         if (i == totalJobs - 1) {
-                            marker = '+';
+                            marker = '+'; // Most recent surviving job
                         } else if (i == totalJobs - 2) {
-                            marker = '-';
+                            marker = '-'; // Second most recent surviving job
                         }
 
-                        // Verify process lifecycle via standard OS probing status
+                        // Step 2: Render statuses and queue completed processes for deletion
                         if (job.process.isAlive()) {
                             String paddedStatus = String.format("%-24s", "Running");
                             System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
@@ -242,12 +242,12 @@ public class Main {
                             
                             System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + cleanCmd.trim());
                             
-                            // Flag for extraction from table after iteration
+                            // Target zombie process for elimination out of the memory matrix
                             completedJobs.add(job);
                         }
                     }
                     
-                    // Reap zombies to completely flush memory tables
+                    // Step 3: Flush the finished tasks from the active tracking layout table
                     backgroundJobs.removeAll(completedJobs);
                     break;
             }
