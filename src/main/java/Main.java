@@ -2,11 +2,28 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Scanner;
 
 public class Main {
     private static String currentDirectory = System.getProperty("user.dir");
+    
+    // Background Job Management State
+    static class Job {
+        int id;
+        Process process;
+        String command;
+
+        public Job(int id, Process process, String command) {
+            this.id = id;
+            this.process = process;
+            this.command = command;
+        }
+    }
+    
+    private static final List<Job> backgroundJobs = new ArrayList<>();
+    private static int nextJobId = 1;
 
     public static void main(String[] args) throws Exception {
         Scanner sc = new Scanner(System.in);
@@ -21,15 +38,15 @@ public class Main {
                 continue;
             }
 
-            String outputFile = null;
-            String redirectOp = null; 
-            int redirectIndex = -1;
-
             boolean isBackground = false;
             if (!parsedArgs.isEmpty() && parsedArgs.get(parsedArgs.size() - 1).equals("&")) {
                 isBackground = true;
                 parsedArgs.remove(parsedArgs.size() - 1); 
             }
+
+            String outputFile = null;
+            String redirectOp = null; 
+            int redirectIndex = -1;
 
             for (int i = 0; i < parsedArgs.size(); i++) {
                 String arg = parsedArgs.get(i);
@@ -53,9 +70,9 @@ public class Main {
             List<String> argsList = parsedArgs.subList(1, parsedArgs.size());
 
             if (isBuiltin(cmd)) {
-                runBuiltin(cmd, argsList, outputFile, redirectOp, isBackground);
+                runBuiltin(cmd, argsList, outputFile, redirectOp);
             } else {
-                runExternal(cmd, parsedArgs, command, outputFile, redirectOp);
+                runExternal(cmd, parsedArgs, command, outputFile, redirectOp, isBackground);
             }
         }
     }
@@ -132,7 +149,7 @@ public class Main {
         return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd") || cmd.equals("jobs");
     }
 
-    private static void runBuiltin(String cmd, List<String> argsList, String outputFile, String redirectOp, boolean isBackground) {
+    private static void runBuiltin(String cmd, List<String> argsList, String outputFile, String redirectOp) {
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
         FileOutputStream fos = null;
@@ -151,6 +168,7 @@ public class Main {
                 boolean append = redirectOp.endsWith(">>");
                 fos = new FileOutputStream(file, append);
                 fileStream = new PrintStream(fos);
+
                 if (redirectOp.startsWith("2")) {
                     System.setErr(fileStream);
                 } else {
@@ -191,11 +209,19 @@ public class Main {
                     runCd(targetPath);
                     break;
                 case "jobs":
-                    // Register with an empty implementation for now.
+                    Iterator<Job> iterator = backgroundJobs.iterator();
+                    while (iterator.hasNext()) {
+                        Job job = iterator.next();
+                        if (job.process.isAlive()) {
+                            System.out.println("[" + job.id + "]  Running                 " + job.command);
+                        } else {
+                            System.out.println("[" + job.id + "]  Done                    " + job.command);
+                            iterator.remove();
+                        }
+                    }
                     break;
             }
         } finally {
-            // Restore streams and safely close the file hook
             if (outputFile != null) {
                 System.setOut(originalOut);
                 System.setErr(originalErr);
@@ -224,7 +250,7 @@ public class Main {
             try {
                 currentDirectory = targetDir.getCanonicalPath();
             } catch (Exception e) {
-                // Keep directory unchanged on failure
+                // Keep directory unchanged
             }
         } else {
             System.out.println("cd: " + arg + ": No such file or directory");
@@ -244,7 +270,7 @@ public class Main {
         }
     }
 
-    private static void runExternal(String cmd, List<String> parsedArgs, String command, String outputFile, String redirectOp) {
+    private static void runExternal(String cmd, List<String> parsedArgs, String command, String outputFile, String redirectOp, boolean isBackground) {
         File exe = getExecutable(cmd);
         if (exe != null) {
             try {
@@ -271,15 +297,36 @@ public class Main {
                         pb.redirectOutput(fileRedirect);
                         pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                     }
-                    pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                    
+                    if (isBackground) {
+                        pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+                    } else {
+                        pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
+                    }
                 } else {
-                    pb.inheritIO();
+                    if (isBackground) {
+                        pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
+                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                        pb.redirectInput(ProcessBuilder.Redirect.PIPE);
+                    } else {
+                        pb.inheritIO();
+                    }
                 }
 
                 Process process = pb.start();
-                process.waitFor();
+                
+                if (isBackground) {
+                    // Track job inside our active collection state
+                    backgroundJobs.add(new Job(nextJobId, process, command));
+                    
+                    // Output formatting as required by the tester: [JOB_NUMBER] PID
+                    System.out.println("[" + nextJobId + "] " + process.pid());
+                    nextJobId++;
+                } else {
+                    process.waitFor();
+                }
             } catch (Exception e) {
-                // Ignore process execution exceptions
+                // Ignore process exceptions
             }
         } else {
             System.out.println(command + ": command not found");
