@@ -40,7 +40,8 @@ public class Main {
             boolean isBackground = false;
             if (!parsedArgs.isEmpty() && parsedArgs.get(parsedArgs.size() - 1).equals("&")) {
                 isBackground = true;
-                parsedArgs.remove(parsedArgs.size() - 1); 
+                parsedArgs.remove(parsedArgs.size() - 1);
+            }
 
             String outputFile = null;
             String redirectOp = null; 
