@@ -27,6 +27,9 @@ public class Main {
     public static void main(String[] args) throws Exception {
         Scanner sc = new Scanner(System.in);
         while (true) {
+            // Automatic Reaping: Sweep and report exited processes right before showing prompt
+            reapBackgroundJobs();
+
             System.out.print("$ ");
             String command = sc.nextLine();
             if (command.trim().isEmpty()) {
@@ -150,6 +153,38 @@ public class Main {
         return cmd.equals("exit") || cmd.equals("echo") || cmd.equals("type") || cmd.equals("pwd") || cmd.equals("cd") || cmd.equals("jobs");
     }
 
+    // Central Reaping Mechanism to evaluate dead processes, report them, and flush table
+    private static void reapBackgroundJobs() {
+        int totalJobs = backgroundJobs.size();
+        List<Job> completedJobs = new ArrayList<>();
+        
+        for (int i = 0; i < totalJobs; i++) {
+            Job job = backgroundJobs.get(i);
+            
+            char marker = ' ';
+            if (i == totalJobs - 1) {
+                marker = '+';
+            } else if (i == totalJobs - 2) {
+                marker = '-';
+            }
+
+            if (!job.process.isAlive()) {
+                String paddedStatus = String.format("%-24s", "Done");
+                
+                String cleanCmd = job.command;
+                if (cleanCmd.endsWith(" &")) {
+                    cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 2);
+                } else if (cleanCmd.endsWith("&")) {
+                    cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 1);
+                }
+                
+                System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + cleanCmd.trim());
+                completedJobs.add(job);
+            }
+        }
+        backgroundJobs.removeAll(completedJobs);
+    }
+
     private static void runBuiltin(String cmd, List<String> argsList, String outputFile, String redirectOp) {
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
@@ -210,45 +245,23 @@ public class Main {
                     runCd(targetPath);
                     break;
                 case "jobs":
-                    // --- MULTIPLE BACKGROUND JOBS WITH POSITION RE-EVALUATION AND PURGING ---
-                    int totalJobs = backgroundJobs.size();
-                    List<Job> completedJobs = new ArrayList<>();
+                    // 1. Check for newly dead background processes and print them
+                    reapBackgroundJobs();
                     
-                    for (int i = 0; i < totalJobs; i++) {
+                    // 2. Loop through what remains and display the active running markers
+                    int remainingCount = backgroundJobs.size();
+                    for (int i = 0; i < remainingCount; i++) {
                         Job job = backgroundJobs.get(i);
-                        
-                        // Step 1: Compute alignment markers dynamically over the current snapshot
                         char marker = ' ';
-                        if (i == totalJobs - 1) {
-                            marker = '+'; // Most recent surviving job
-                        } else if (i == totalJobs - 2) {
-                            marker = '-'; // Second most recent surviving job
+                        if (i == remainingCount - 1) {
+                            marker = '+';
+                        } else if (i == remainingCount - 2) {
+                            marker = '-';
                         }
-
-                        // Step 2: Render statuses and queue completed processes for deletion
-                        if (job.process.isAlive()) {
-                            String paddedStatus = String.format("%-24s", "Running");
-                            System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
-                        } else {
-                            String paddedStatus = String.format("%-24s", "Done");
-                            
-                            // Dynamic string normalization: strip trailing '&' from completed jobs
-                            String cleanCmd = job.command;
-                            if (cleanCmd.endsWith(" &")) {
-                                cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 2);
-                            } else if (cleanCmd.endsWith("&")) {
-                                cleanCmd = cleanCmd.substring(0, cleanCmd.length() - 1);
-                            }
-                            
-                            System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + cleanCmd.trim());
-                            
-                            // Target zombie process for elimination out of the memory matrix
-                            completedJobs.add(job);
-                        }
+                        
+                        String paddedStatus = String.format("%-24s", "Running");
+                        System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
                     }
-                    
-                    // Step 3: Flush the finished tasks from the active tracking layout table
-                    backgroundJobs.removeAll(completedJobs);
                     break;
             }
         } finally {
@@ -334,14 +347,12 @@ public class Main {
                         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                     }
                 } else {
-                    // Fully inherit I/O stream routing when no redirection file targets exist
                     pb.inheritIO();
                 }
 
                 Process process = pb.start();
                 
                 if (isBackground) {
-                    // Normalize standard trace commands string layout
                     String formattedCmd = command.trim();
                     if (!formattedCmd.endsWith("&")) {
                         formattedCmd += " &";
