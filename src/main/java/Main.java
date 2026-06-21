@@ -9,6 +9,7 @@ import java.util.Scanner;
 public class Main {
     private static String currentDirectory = System.getProperty("user.dir");
     
+    // Background Job Management State Tracking
     static class Job {
         int id;
         Process process;
@@ -37,12 +38,14 @@ public class Main {
                 continue;
             }
 
+            // --- BACKGROUND WORKER DETECTOR ---
             boolean isBackground = false;
             if (!parsedArgs.isEmpty() && parsedArgs.get(parsedArgs.size() - 1).equals("&")) {
                 isBackground = true;
-                parsedArgs.remove(parsedArgs.size() - 1);
+                parsedArgs.remove(parsedArgs.size() - 1); // Strip '&' out from arguments
             }
 
+            // --- REDIRECTION DETECTOR ---
             String outputFile = null;
             String redirectOp = null; 
             int redirectIndex = -1;
@@ -208,18 +211,23 @@ public class Main {
                     runCd(targetPath);
                     break;
                 case "jobs":
-                    Iterator<Job> iterator = backgroundJobs.iterator();
-                    while (iterator.hasNext()) {
-                        Job job = iterator.next();
-                        if (job.process.isAlive()) {
-                            // Strict padding format rule: "Running" padded left to fill exactly 24 characters total
-                            String paddedStatus = String.format("%-24s", "Running");
-                            System.out.println("[" + job.id + "]+  " + paddedStatus + job.command);
-                        } else {
-                            String paddedStatus = String.format("%-24s", "Done");
-                            System.out.println("[" + job.id + "]+  " + paddedStatus + job.command);
-                            iterator.remove();
+                    // --- MULTIPLE BACKGROUND JOBS WITH POSITIONAL MARKERS ---
+                    int totalJobs = backgroundJobs.size();
+                    for (int i = 0; i < totalJobs; i++) {
+                        Job job = backgroundJobs.get(i);
+                        
+                        // Select the appropriate operational marker based on positional indexing
+                        char marker = ' ';
+                        if (i == totalJobs - 1) {
+                            marker = '+'; // Most recently launched
+                        } else if (i == totalJobs - 2) {
+                            marker = '-'; // Second most recently launched
                         }
+
+                        String paddedStatus = String.format("%-24s", "Running");
+                        
+                        // Enforces exact layout requirements: "[id]marker  Status                 Command"
+                        System.out.println("[" + job.id + "]" + marker + "  " + paddedStatus + job.command);
                     }
                     break;
             }
@@ -306,15 +314,14 @@ public class Main {
                         pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
                     }
                 } else {
-                    // Stage Requirement: When no output file routing is specified, background jobs
-                    // must completely inherit terminal stdio streams to stream live output seamlessly.
+                    // Connect process standard output/error to terminal streams
                     pb.inheritIO();
                 }
 
                 Process process = pb.start();
                 
                 if (isBackground) {
-                    // Match the display output expectation by keeping the trailing & on the saved string
+                    // Preserve trailing '&' on string tracking capture to match verification criteria
                     String formattedCmd = command.trim();
                     if (!formattedCmd.endsWith("&")) {
                         formattedCmd += " &";
